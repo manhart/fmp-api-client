@@ -14,6 +14,14 @@ if ($path === '/large' || str_starts_with($path, '/large/')) {
     echo str_repeat('x', 65536);
     return;
 }
+if ($path === '/echo-key' || $path === '/encoded-key') {
+    echo 'prefix '.($path === '/echo-key' ? $_GET['apikey'] : rawurlencode($_GET['apikey'])).' end';
+    return;
+}
+if ($path === '/unicode-file') {
+    echo str_repeat('x', 2047)."ä".str_repeat('y', 8192);
+    return;
+}
 if ($path === '/error' || str_starts_with($path, '/error/')) {
     http_response_code(429);
     header('Content-Type: application/json');

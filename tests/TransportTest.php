@@ -64,6 +64,26 @@ final class TransportTest extends TestCase
         return $client;
     }
 
+    public static function truncatedBodies(): iterable
+    {
+        yield 'raw key' => ['echo-key', strlen('prefix fixture/token') - 1, 'prefix [REDACTED]'];
+        yield 'encoded key' => ['encoded-key', strlen('prefix fixture%2Ftoken') - 1, 'prefix [REDACTED]'];
+        yield 'UTF-8' => ['unicode-file', 2048, str_repeat('x', 2047)];
+    }
+
+    #[DataProvider('truncatedBodies')]
+    public function testTruncatedDiagnostics(string $endpoint, int $limit, string $expected): void
+    {
+        $client = $this->client(maxBytes: $limit, apiKey: 'fixture/token');
+        try {
+            $client->request($endpoint);
+            self::fail('Expected byte limit failure.');
+        } catch (CurlException $error) {
+            self::assertSame($expected, $error->partialBody);
+            self::assertIsString(json_encode($error->partialBody, JSON_THROW_ON_ERROR));
+        }
+    }
+
     public function testNativeCurlSendsKeyAndFormatsParameters(): void
     {
         $client = $this->client();

@@ -108,7 +108,7 @@ abstract class AbstractApiClient
                 $exceeded ? 'Response exceeded the configured byte limit.' : $this->redact($error),
                 $errorCode,
                 receivedBytes: $receivedBytes,
-                partialBody: $this->redact($body),
+                partialBody: $this->redactPartialBody($body),
             );
         }
         return new HttpResponse($body, $status, $contentType, $receivedBytes);
@@ -186,6 +186,28 @@ abstract class AbstractApiClient
     public function redact(string $text): string
     {
         return str_replace([$this->apiKey, rawurlencode($this->apiKey)], '[REDACTED]', $text);
+    }
+
+    /** A transfer may stop inside an echoed key or a UTF-8 character. */
+    private function redactPartialBody(string $body): string
+    {
+        $body = $this->redact($body);
+        $cut = 0;
+        foreach ([$this->apiKey, rawurlencode($this->apiKey)] as $key) {
+            for ($n = min(strlen($body), strlen($key) - 1); $n > $cut; --$n) {
+                if (substr_compare($body, $key, -$n, $n) === 0) {
+                    $cut = $n;
+                    break;
+                }
+            }
+        }
+        if ($cut) $body = substr($body, 0, -$cut).'[REDACTED]';
+        // At most three bytes can belong to an unfinished UTF-8 sequence.
+        for ($i = 0; $i <= 3; ++$i) {
+            if (preg_match('//u', $body)) return $body;
+            $body = substr($body, 0, -1);
+        }
+        return '';
     }
 
     /** Count attempted transfers, including failures; planning and replay do not increment it. */
