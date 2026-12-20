@@ -5,6 +5,16 @@ for the next release. Dates use YYYY-MM-DD.
 
 ## [Unreleased]
 
+### Fixed
+
+- Redact truncated API keys and keep transfer diagnostics valid UTF-8.
+
+### Added
+
+- Download undecoded responses directly to files with `download()`, retaining
+  HTTP status, byte counts and SHA-256 without buffering the body in memory.
+- Iterate CSV files with `PayloadDecoder::iterateCsv()` using bounded memory.
+
 ## [0.2.1] - 2026-10-19
 
 ### Fixed

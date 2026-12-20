@@ -10,9 +10,11 @@ The consuming application supplies the API key to the client constructor.
   generated `ClientMethods` trait. `fetch()` resolves typed endpoint classes.
 - `src/Client/LegacyApiClient.php`: maintained V3/V4 methods and contracts.
 - `src/Client/AbstractApiClient.php`: shared cURL transport, parameter encoding,
-  limits, counters and key redaction. `src/HttpResponse.php` holds HTTP results.
+  limits, counters, file downloads and key redaction. `HttpResponse` and
+  `FileHttpResponse` hold buffered and file results.
 - `src/Response/AbstractResponse.php`: shared iteration, getters and factories.
   `Response.php` adds Stable row normalization; `FileResponse.php` handles XLSX.
+  `PayloadDecoder::iterateCsv()` streams CSV files; typed responses stay buffered.
 - `src/Response/Stable/`: generated endpoint classes and `EndpointRegistry`.
   `src/Response/Legacy/`: maintained Legacy response classes.
 - `resources/endpoints.json`: Stable parameters, fields and capture cases.

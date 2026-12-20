@@ -46,29 +46,48 @@ final class PayloadDecoder
         try {
             fwrite($stream, $trimmed);
             rewind($stream);
-            $headers = fgetcsv($stream, separator: ',', enclosure: '"', escape: '');
-            if ($headers === false || $headers === [null]) {
-                return [];
-            }
-            if (count($headers) === 1 && !str_contains($trimmed, ',')) {
-                throw new ResponseException('Unexpected non-JSON/non-CSV response.');
-            }
-            if (count(array_unique($headers)) !== count($headers) || in_array('', $headers, true)) {
-                throw new ResponseException('Invalid CSV header.');
-            }
-            $rows = [];
-            while (($row = fgetcsv($stream, separator: ',', enclosure: '"', escape: '')) !== false) {
-                if ($row === [null]) {
-                    continue;
-                }
-                if (count($row) !== count($headers)) {
-                    throw new ResponseException('CSV row does not match the header.');
-                }
-                $rows[] = array_combine($headers, $row);
-            }
-            return $rows;
+            return iterator_to_array(self::csvRows($stream, str_contains($trimmed, ',')), false);
         } finally {
             fclose($stream);
+        }
+    }
+
+    /**
+     * Iterate a CSV file without retaining its body or previous rows in memory.
+     * Provider errors and JSON/HTML responses are rejected rather than treated as headers.
+     * @return \Generator<int, array<string, string|null>>
+     * @throws ResponseException For unreadable files, provider errors or malformed CSV.
+     */
+    public static function iterateCsv(string $file): \Generator
+    {
+        if (!is_file($file) || !is_readable($file)) throw new ResponseException('CSV file is missing or unreadable.');
+        $stream = fopen($file, 'rb');
+        if ($stream === false) throw new ResponseException('Cannot open CSV file.');
+        try {
+            $prefix = fread($stream, 8192);
+            $trimmed = ltrim($prefix, " \t\r\n");
+            if (str_starts_with($trimmed, "\xEF\xBB\xBF")) $trimmed = ltrim(substr($trimmed, 3), " \t\r\n");
+            if ($trimmed === '' && feof($stream)) return;
+            if (self::isTextApiError($prefix)) throw new ResponseException('FMP returned a text API error instead of CSV.');
+            if ($trimmed === '' || in_array($trimmed[0], ['[', '{', '<'], true)) throw new ResponseException('Expected CSV response, received JSON/HTML or an invalid header.');
+            fseek($stream, strlen($prefix) - strlen($trimmed));
+            yield from self::csvRows($stream, str_contains($trimmed, ','));
+        } finally {
+            fclose($stream);
+        }
+    }
+
+    /** @param resource $stream @return \Generator<int, array<string, string|null>> */
+    private static function csvRows(mixed $stream, bool $hasComma): \Generator
+    {
+        $headers = fgetcsv($stream, separator: ',', enclosure: '"', escape: '');
+        if ($headers === false || $headers === [null]) return;
+        if (count($headers) === 1 && !$hasComma) throw new ResponseException('Unexpected non-JSON/non-CSV response.');
+        if (count(array_unique($headers)) !== count($headers) || in_array('', $headers, true)) throw new ResponseException('Invalid CSV header.');
+        while (($row = fgetcsv($stream, separator: ',', enclosure: '"', escape: '')) !== false) {
+            if ($row === [null]) continue;
+            if (count($row) !== count($headers)) throw new ResponseException('CSV row does not match the header.');
+            yield array_combine($headers, $row);
         }
     }
 

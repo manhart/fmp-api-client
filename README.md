@@ -225,13 +225,15 @@ Endpoint URLs containing null bytes are rejected with `InvalidArgumentException`
 
 ### Bulk responses and memory
 
-The current client buffers the complete response body. JSON and CSV decoding then builds all rows as PHP arrays before returning the response. Iterating with `foreach` reads those already-loaded rows; it does not stream the download or decoder. The CSV parser's temporary stream can spill to disk, but the decoded rows remain in memory.
+Typed endpoint methods and `request()` buffer the entire response body. Typed methods also decode JSON and CSV into PHP arrays before `foreach` begins. The CSV parser can use temporary disk space, but all decoded rows remain in memory.
+
+For large CSV responses, `download()` saves the response directly to a file, and `PayloadDecoder::iterateCsv()` reads it one row at a time, keeping memory usage low.
 
 Large Bulk datasets can require several times their body size in PHP memory. PHP documents a default [`memory_limit` of `128M`](https://www.php.net/manual/en/ini.core.php#ini.memory-limit); hosting and CLI settings may differ. An exhausted memory limit terminates the process with a fatal error rather than a catchable client exception.
 
 `maxResponseBytes` limits received response-body bytes, not the decoder's memory use. It does not guarantee that a response fitting the download limit will fit PHP's memory limit. The recorder's `--max-bytes` budget likewise does not bound RAM usage, including during offline replay.
 
-Run large Bulk requests in a controlled environment with enough memory for both the body and decoded data. The client does not raise `memory_limit` automatically or currently provide a streaming Bulk response. See the [recording guide](docs/recordings.md#budgets-and-cache) for capture and replay limits.
+For buffered Bulk requests, allow enough memory for both the response body and the decoded data. The client does not raise `memory_limit` automatically. See the [recording guide](docs/recordings.md#budgets-and-cache) for capture and replay limits.
 
 ## Usage: Legacy API
 
