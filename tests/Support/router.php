@@ -22,6 +22,11 @@ if ($path === '/unicode-file') {
     echo str_repeat('x', 2047)."ä".str_repeat('y', 8192);
     return;
 }
+if ($path === '/large-file') {
+    $chunk = str_repeat('x', 65536);
+    for ($i = 0; $i < 2048; ++$i) echo $chunk;
+    return;
+}
 if ($path === '/error' || str_starts_with($path, '/error/')) {
     http_response_code(429);
     header('Content-Type: application/json');

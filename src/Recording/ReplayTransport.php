@@ -15,6 +15,12 @@ use Manhart\Fmp\HttpResponse;
  */
 trait ReplayTransport
 {
+    /** File downloads are a live-transport operation; helpers must never fall back to the network. */
+    public function download(string $endpoint, array $params, string $targetFile): \Manhart\Fmp\FileHttpResponse
+    {
+        throw new \LogicException('File downloads are unavailable on recording helpers.');
+    }
+
     public function __construct(private readonly CaptureCache $cache)
     {
         // Stable and Legacy hosts share AbstractApiClient's constructor.

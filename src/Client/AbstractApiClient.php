@@ -7,6 +7,7 @@ declare(strict_types=1);
 namespace Manhart\Fmp\Client;
 
 use Manhart\Fmp\HttpResponse;
+use Manhart\Fmp\FileHttpResponse;
 use Manhart\Fmp\Exception\CurlException;
 use Manhart\Fmp\Exception\HttpException;
 
@@ -60,6 +61,42 @@ abstract class AbstractApiClient
      */
     public function request(string $endpoint, array $params = []): HttpResponse
     {
+        return $this->transfer($endpoint, $params);
+    }
+
+    /**
+     * Download an undecoded body without buffering it; HTTP errors remain inspectable.
+     * The destination must not exist. Failed transfers publish no destination file.
+     * @throws CurlException If transport fails or the response exceeds the byte limit.
+     * @throws \JsonException If request parameters cannot be encoded.
+     */
+    public function download(string $endpoint, array $params, string $targetFile): FileHttpResponse
+    {
+        if (file_exists($targetFile) || is_link($targetFile)) throw new \RuntimeException('Download destination already exists.');
+        if (!is_dir(dirname($targetFile))) throw new \RuntimeException('Download directory does not exist.');
+        $temporary = tempnam(dirname($targetFile), '.fmp-');
+        if ($temporary === false) throw new \RuntimeException('Cannot allocate download file.');
+        $stream = fopen($temporary, 'w+b');
+        if ($stream === false) { unlink($temporary); throw new \RuntimeException('Cannot open download file.'); }
+        try {
+            $reply = $this->transfer($endpoint, $params, $stream);
+            if (!fflush($stream)) throw new \RuntimeException('Cannot flush download file.');
+            fclose($stream); $stream = null;
+            // Hard-link publication is atomic and cannot replace an existing file or symlink.
+            if (!link($temporary, $targetFile)) throw new \RuntimeException('Cannot publish download without replacing a file.');
+            return new FileHttpResponse($targetFile, $reply->status, $reply->contentType, $reply->receivedBytes, hash_file('sha256', $targetFile));
+        } finally {
+            if (is_resource($stream)) fclose($stream);
+            unlink($temporary);
+        }
+    }
+
+    /**
+     * @param resource|null $stream A file receives chunks directly; null keeps buffered request behavior.
+     * @throws \JsonException If request parameters cannot be encoded.
+     */
+    private function transfer(string $endpoint, array $params, mixed $stream = null): HttpResponse
+    {
         $url = $this->buildEndpointURL($endpoint, $params);
         if (str_contains($url, "\0")) {
             throw new \InvalidArgumentException('Endpoint URL must not contain null bytes.');
@@ -82,17 +119,19 @@ abstract class AbstractApiClient
             CURLOPT_TIMEOUT => $this->timeoutSeconds,
             CURLOPT_SSL_VERIFYHOST => 2,
             CURLOPT_SSL_VERIFYPEER => true,
-            CURLOPT_WRITEFUNCTION => function (\CurlHandle $handle, string $chunk) use (&$body, &$receivedBytes, &$exceeded): int {
+            CURLOPT_WRITEFUNCTION => function (\CurlHandle $handle, string $chunk) use (&$body, &$receivedBytes, &$exceeded, $stream): int {
                 $length = strlen($chunk);
                 if ($this->maxResponseBytes !== null && $receivedBytes + $length > $this->maxResponseBytes) {
                     $remaining = $this->maxResponseBytes - $receivedBytes;
-                    $body .= substr($chunk, 0, $remaining);
+                    if ($stream) fwrite($stream, substr($chunk, 0, $remaining));
+                    else $body .= substr($chunk, 0, $remaining);
                     $receivedBytes += $length;
                     $exceeded = true;
                     return 0;
                 }
-                $body .= $chunk;
                 $receivedBytes += $length;
+                if ($stream) return fwrite($stream, $chunk) ?: 0;
+                $body .= $chunk;
                 return $length;
             },
         ] + $protocols);
@@ -104,11 +143,19 @@ abstract class AbstractApiClient
         $errorCode = curl_errno($channel);
         unset($channel);
         if ($result === false) {
+            if ($stream) {
+                rewind($stream);
+                // Read beyond the cut so complete credentials and UTF-8 characters can be redacted first.
+                $readBytes = self::ERROR_BODY_EXCERPT_BYTES + max(strlen($this->apiKey), strlen(rawurlencode($this->apiKey))) + 4;
+                $body = self::bodyExcerpt($this->redactPartialBody(fread($stream, $readBytes)));
+            } else {
+                $body = $this->redactPartialBody($body);
+            }
             throw new CurlException(
                 $exceeded ? 'Response exceeded the configured byte limit.' : $this->redact($error),
                 $errorCode,
                 receivedBytes: $receivedBytes,
-                partialBody: $this->redactPartialBody($body),
+                partialBody: $body,
             );
         }
         return new HttpResponse($body, $status, $contentType, $receivedBytes);
@@ -124,20 +171,24 @@ abstract class AbstractApiClient
     {
         $response = $this->request($endpoint, $params);
         if ($response->status < 200 || $response->status >= 300) {
-            $body = $this->redact($response->body);
-            $length = min(strlen($body), self::ERROR_BODY_EXCERPT_BYTES);
-            // A continuation byte just beyond the cut belongs to the last included character.
-            while ($length > 0 && isset($body[$length]) && (ord($body[$length]) & 0xC0) === 0x80) {
-                --$length;
-            }
             throw new HttpException(
                 status: $response->status,
                 endpointURL: $this->lastEndpointURL,
-                bodyExcerpt: substr($body, 0, $length),
+                bodyExcerpt: self::bodyExcerpt($this->redact($response->body)),
                 receivedBytes: $response->receivedBytes,
             );
         }
         return $response->body;
+    }
+
+    /** Keep bounded diagnostics on a UTF-8 character boundary. */
+    private static function bodyExcerpt(string $body): string
+    {
+        $length = min(strlen($body), self::ERROR_BODY_EXCERPT_BYTES);
+        while ($length > 0 && isset($body[$length]) && (ord($body[$length]) & 0xC0) === 0x80) {
+            --$length;
+        }
+        return substr($body, 0, $length);
     }
 
     /**

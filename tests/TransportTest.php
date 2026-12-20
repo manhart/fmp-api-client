@@ -84,6 +84,21 @@ final class TransportTest extends TestCase
         }
     }
 
+    #[DataProvider('truncatedBodies')]
+    public function testTruncatedFileDiagnostics(string $endpoint, int $limit, string $expected): void
+    {
+        $client = $this->client(maxBytes: $limit, apiKey: 'fixture/token');
+        $file = sys_get_temp_dir().'/fmp-truncated-'.bin2hex(random_bytes(8));
+        try {
+            $client->download($endpoint, [], $file);
+            self::fail('Expected byte limit failure.');
+        } catch (CurlException $error) {
+            self::assertSame($expected, $error->partialBody);
+            self::assertIsString(json_encode($error->partialBody, JSON_THROW_ON_ERROR));
+            self::assertFileDoesNotExist($file);
+        }
+    }
+
     public function testNativeCurlSendsKeyAndFormatsParameters(): void
     {
         $client = $this->client();
@@ -225,5 +240,90 @@ final class TransportTest extends TestCase
         return $kind === 'file'
             ? $client->fetch('financial-reports-xlsx', symbol: 'DEMO', year: 2022, period: 'FY')
             : $client->getProfile('DEMO');
+    }
+    public function testFileDownloadPreservesBytesMetadataAndHttpErrors(): void
+    {
+        $folder = sys_get_temp_dir().'/fmp-download-'.bin2hex(random_bytes(8));
+        mkdir($folder, 0700);
+        try {
+            $client = $this->client();
+            foreach (['large' => 200, 'error' => 429] as $endpoint => $status) {
+                $file = "$folder/$endpoint";
+                $reply = $client->download($endpoint, [], $file);
+                $body = file_get_contents($file);
+                $this->assertSame($file, $reply->filePath);
+                $this->assertSame($status, $reply->status);
+                $this->assertSame(strlen($body), $reply->receivedBytes);
+                $this->assertSame(hash('sha256', $body), $reply->sha256);
+            }
+            $this->assertSame(str_repeat('x', 65536), file_get_contents("$folder/large"));
+            $this->assertSame(2, $client->getRequests());
+            $this->assertStringNotContainsString('local-test-secret', $client->getLastEndpointURL());
+        } finally {
+            foreach (glob("$folder/*") as $file) unlink($file);
+            rmdir($folder);
+        }
+    }
+
+    public function testFailedFileDownloadLeavesNoDestinationOrTemporaryFiles(): void
+    {
+        $folder = sys_get_temp_dir().'/fmp-download-'.bin2hex(random_bytes(8));
+        mkdir($folder, 0700);
+        try {
+            $client = $this->client(maxBytes: 16);
+            try {
+                $client->download('error', [], "$folder/body");
+                $this->fail('Expected byte limit failure.');
+            } catch (CurlException $exception) {
+                $this->assertGreaterThan(16, $exception->receivedBytes);
+                $this->assertStringNotContainsString('local-test-secret', $exception->partialBody);
+                $this->assertFileDoesNotExist("$folder/body");
+                $this->assertSame([], array_values(array_diff(scandir($folder), ['.', '..'])));
+            }
+        } finally { rmdir($folder); }
+    }
+
+    public function testFileDownloadRefusesExistingFilesAndSymlinksBeforeSending(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'fmp-target-');
+        $link = $file.'-link';
+        symlink($file, $link);
+        $client = $this->client();
+        try {
+            foreach ([$file, $link] as $target) {
+                try { $client->download('large', [], $target); $this->fail('Expected refusal.'); }
+                catch (\RuntimeException $exception) { $this->assertStringContainsString('already exists', $exception->getMessage()); }
+            }
+            $this->assertSame(0, $client->getRequests());
+            $this->assertSame('', file_get_contents($file));
+        } finally { unlink($link); unlink($file); }
+    }
+    public function testLargeDownloadUnder128MegabyteLimit(): void
+    {
+        $file = sys_get_temp_dir().'/fmp-large-download-'.bin2hex(random_bytes(8));
+        $script = 'require $argv[1]; $client=new class("fixture") extends \Manhart\Fmp\Client\FmpApiClient { public function pointTo(string $url): void { $this->baseUrl=$url; } }; $client->pointTo($argv[2]); $reply=$client->download("large-file", [], $argv[3]); echo json_encode([$reply->receivedBytes,memory_get_peak_usage(true),$reply->sha256]);';
+        try {
+            $process = proc_open([PHP_BINARY, '-d', 'memory_limit=128M', '-r', $script, dirname(__DIR__).'/vendor/autoload.php', self::$baseUrl, $file], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+            $output = stream_get_contents($pipes[1]);
+            $error = stream_get_contents($pipes[2]);
+            foreach ($pipes as $pipe) fclose($pipe);
+            self::assertSame(0, proc_close($process), $error);
+            [$bytes, $peak, $checksum] = json_decode($output, true, flags: JSON_THROW_ON_ERROR);
+            self::assertSame(134217728, $bytes);
+            self::assertLessThan(16 * 1024 * 1024, $peak);
+            self::assertSame(hash_file('sha256', $file), $checksum);
+        } finally { if (is_file($file)) unlink($file); }
+    }
+    public function testFailedFileDownloadKeepsItsExcerptValidUtf8(): void
+    {
+        $file = sys_get_temp_dir().'/fmp-unicode-download-'.bin2hex(random_bytes(8));
+        try {
+            $this->client(maxBytes: 4096)->download('unicode-file', [], $file);
+            self::fail('Expected byte limit failure.');
+        } catch (CurlException $exception) {
+            self::assertSame(str_repeat('x', 2047), $exception->partialBody);
+            self::assertIsString(json_encode($exception->partialBody, JSON_THROW_ON_ERROR));
+            self::assertFileDoesNotExist($file);
+        }
     }
 }
