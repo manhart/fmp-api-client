@@ -5,15 +5,17 @@ for the next release. Dates use YYYY-MM-DD.
 
 ## [Unreleased]
 
-### Fixed
-
-- Redact truncated API keys and keep transfer diagnostics valid UTF-8.
+## [0.3.0] - 2026-12-21
 
 ### Added
 
 - Download undecoded responses directly to files with `download()`, retaining
   HTTP status, byte counts and SHA-256 without buffering the body in memory.
 - Iterate CSV files with `PayloadDecoder::iterateCsv()` using bounded memory.
+
+### Fixed
+
+- Redact truncated API keys and keep transfer diagnostics valid UTF-8.
 
 ## [0.2.1] - 2026-10-19
 
@@ -130,7 +132,8 @@ for the next release. Dates use YYYY-MM-DD.
 - Documentation import, reproducible code generation, fixture-based tests
   and explicit live recording with cache replay and budgets.
 
-[Unreleased]: https://github.com/manhart/fmp-api-client/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/manhart/fmp-api-client/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/manhart/fmp-api-client/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/manhart/fmp-api-client/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/manhart/fmp-api-client/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/manhart/fmp-api-client/tree/v0.1.0
